@@ -1,12 +1,21 @@
 #!/usr/bin/env bash
-# 拉取上游游戏源码到 ./game（只取构建需要的三个目录）
+# 拉取上游游戏源码到 ./game
 #
-# 为什么用 sparse checkout：manifest 显示 res 有 182MB / 171 个文件，
-# 而 webpack 编译只需要 ere/ 和 yml/（res 是运行时资源，编译不读）。
-# 全量 clone 每次多拉 182MB，浪费 CI 时间和流量。
+# 两件事分开做，各有各的原因：
+#
+# ① 目录（ere/ yml/ res/）走 git sparse checkout
+#    编译只需要 ere/ 和 yml/；static.json 的 res 索引是读 res/**/*.csv
+#    这三张注册表（共 3.7KB）解析出来的，不需要那 182MB 图片音频。
+#    只有真正要打 res 全量包时才设 RES_FULL=true 拉全部。
+#
+# ② game/ 根下的单文件走 HTTP（raw.githubusercontent）
+#    实测 git sparse-checkout 在 --no-checkout 模式下**匹配不到单个文件**
+#    （816 个文件按目录通配才生效），加规则也不下载、事后 add 也不补。
+#    直接 curl 最省事，还少一次 blob 请求。
 set -euo pipefail
 
 UPSTREAM_REPO="${UPSTREAM_REPO:-https://github.com/Lizabove/era-maou-hotfix.git}"
+RAW="${RAW_BASE:-https://raw.githubusercontent.com/Lizabove/era-maou-hotfix/main}"
 GAME_DIR="${GAME_DIR:-game}"
 SPARSE="${SPARSE:-true}"
 
@@ -16,37 +25,43 @@ rm -rf "$GAME_DIR"
 if [ "$SPARSE" = "true" ]; then
   git clone --filter=blob:none --no-checkout --depth 1 "$UPSTREAM_REPO" "$GAME_DIR"
   cd "$GAME_DIR"
-  # 只拉构建真正需要的：源代码、数据表、res 的 CSV 注册表。
-  #
-  # 关键洞察：static.json 里的 res 索引**不是**扫图片得来的，而是读
-  # res/**/*.csv 这三张注册表（img/background/sound，共 3.7KB）解析出来的。
-  # 所以拉 182MB 的图片音频毫无意义 —— 只要那 3 个 csv 就够生成 168 条索引。
-  #
-  # 用 non-cone 模式才能按 *.csv 过滤；cone 模式只支持目录级。
+  # non-cone 模式才能按 *.csv 过滤；cone 模式只支持目录级
   git sparse-checkout init --no-cone
   if [ "${RES_FULL:-false}" = "true" ]; then
-    # 打包 res 全量包的场合：要真实资源（182MB），不能只要 csv
-    git sparse-checkout set \
-      '/game/ere/**' \
-      '/game/yml/**' \
-      '/game/res/**'
+    git sparse-checkout set '/game/ere/**' '/game/yml/**' '/game/res/**'
   else
-    git sparse-checkout set \
-      '/game/ere/**' \
-      '/game/yml/**' \
-      '/game/res/**/*.csv'
+    git sparse-checkout set '/game/ere/**' '/game/yml/**' '/game/res/**/*.csv'
   fi
   git checkout
-  # 上游把游戏放在 game/ 子目录里，这里拉平到 ./game/{ere,yml,res}
-  mv game/ere game/yml game/res . 2>/dev/null || true
-  mv update-manifest.json VERSION.txt . 2>/dev/null || true
-  rm -rf game
+  # 上游把游戏放在 game/ 子目录，拉平到 ./game/{ere,yml,res}
+  mv game/ere game/yml . 2>/dev/null || true
+  [ -d game/res ] && mv game/res . 2>/dev/null || true
   cd ..
+  rm -rf "$GAME_DIR/game"
 else
   git clone --depth 1 "$UPSTREAM_REPO" "$GAME_DIR"
+  cd "$GAME_DIR"
+  mv game/ere game/yml . 2>/dev/null || true
+  [ -d game/res ] && mv game/res . 2>/dev/null || true
+  cd ..
+fi
+
+# 仓库根目录的单文件：HTTP 直接取。
+# 注意路径：update-manifest.json / VERSION.txt 在**仓库根**，不在 game/ 下
+# （game/update-manifest.json 是 404，实测过）。
+# 上游不发 ere.config.json —— 那是本地打包工程自己加的运行配置，
+# 本仓库自带一份（见 templates/ere.config.json）。
+for f in update-manifest.json VERSION.txt; do
+  curl -sfL --retry 3 --retry-delay 2 "$RAW/$f" -o "$GAME_DIR/$f" \
+    || echo "  [警告] 未取到 $f"
+done
+if [ -f templates/ere.config.json ]; then
+  cp templates/ere.config.json "$GAME_DIR/ere.config.json"
 fi
 
 echo "==> 源码就绪:"
 ls "$GAME_DIR"
-echo "    ere/ 条目: $(ls "$GAME_DIR/ere" | wc -l)"
-echo "    yml/ 条目: $(ls "$GAME_DIR/yml" | wc -l)"
+echo "    ere/ 条目: $(ls "$GAME_DIR/ere" 2>/dev/null | wc -l)"
+echo "    yml/ 条目: $(ls "$GAME_DIR/yml" 2>/dev/null | wc -l)"
+echo "    res 体积:  $(du -sh "$GAME_DIR/res" 2>/dev/null | cut -f1)"
+[ -f "$GAME_DIR/update-manifest.json" ] || { echo "::error::缺少 update-manifest.json，无法判断版本"; exit 1; }

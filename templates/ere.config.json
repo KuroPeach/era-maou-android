@@ -1,0 +1,29 @@
+{
+  "system": {
+    "_replace": false,
+    "collapseBlankLines": false,
+    "disableClear": false,
+    "extendedCharaTables": [
+      "portcflag",
+      "ex_talent",
+      "c_relation",
+      "c_relation_sub"
+    ],
+    "hideUserInput": true,
+    "resource": true,
+    "saveCompressedData": false,
+    "saveFiles": 99,
+    "static": "yml"
+  },
+  "window": {
+    "audio": 5,
+    "autoMax": false,
+    "fontFamily": "EraPixel",
+    "fontSize": 22,
+    "height": 1080,
+    "limit": 512,
+    "orientation": 1,
+    "shell": "modern",
+    "width": 1920
+  }
+}

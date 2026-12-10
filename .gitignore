@@ -5,3 +5,7 @@ game/
 build_game/
 build_res_patch/
 *.log
+templates/../res-state.json
+res-state.json
+res-changed.txt
+build.log
