@@ -1,0 +1,17 @@
+{
+  "name": "era-maou-android",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Maou Redux 安卓移植版自动构建",
+  "scripts": {
+    "build": "webpack --config tools/webpack.config.js"
+  },
+  "devDependencies": {
+    "@babel/core": "^8.0.9",
+    "@babel/preset-env": "^8.0.7",
+    "babel-loader": "^10.1.1",
+    "webpack": "^5.112.2",
+    "webpack-cli": "^7.2.3",
+    "ere-webpack-plugin": "git+https://gitgud.io/umaera/tool/ere-webpack-plugin.git"
+  }
+}

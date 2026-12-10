@@ -1,0 +1,7 @@
+node_modules/
+dist/
+release/
+game/
+build_game/
+build_res_patch/
+*.log

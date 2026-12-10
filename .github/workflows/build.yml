@@ -1,0 +1,166 @@
+name: 构建 Maou Redux 安卓包
+
+on:
+  schedule:
+    # 每天 UTC 20:00（北京时间 04:00）检查上游
+    - cron: '0 20 * * *'
+  workflow_dispatch:
+    inputs:
+      force_build:
+        description: 强制重新构建（不等上游版本变化）
+        type: boolean
+        default: false
+      force_res:
+        description: 强制重出 res 全量包
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+concurrency:
+  group: build
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      # sparse checkout：只拉 gere/ + yml/ + res 的 CSV 注册表
+      # （res 那 182MB 图片音频编译用不到，索引是从 3.7KB 的 csv 解析出来的）
+      # 第一步只拉关键小文件（manifest + 源码 + res 的 csv 注册表）。
+      # res 那 182MB 图片音频编译用不到 —— static.json 的资源索引是读
+      # res/**/*.csv（共 3.7KB）解析出来的，不是扫图片得来的。
+      - name: 拉取上游源码（构建用）
+        run: bash scripts/prepare-source.sh
+        env:
+          SPARSE: 'true'
+
+      - name: 判断变更
+        id: detect
+        run: node scripts/detect-changes.cjs
+        env:
+          FORCE_BUILD: ${{ inputs.force_build }}
+
+      # 只有确实要出 res 包时，才额外拉完整 res（182MB，能省则省）
+      - name: 补拉完整 res 资源
+        if: |
+          steps.detect.outputs.need_build == 'true' &&
+          (steps.detect.outputs.need_res == 'true' || inputs.force_res == true)
+        run: bash scripts/prepare-source.sh
+        env:
+          RES_FULL: 'true'
+          SPARSE: 'true'
+
+
+      - name: 上游无变化，跳过
+        if: steps.detect.outputs.need_build != 'true'
+        run: |
+          echo "上游版本未变化（${{ steps.detect.outputs.version }}），本次不构建。"
+          echo "如需强制构建，请手动触发并勾选 force_build。"
+
+      - name: 安装依赖
+        if: steps.detect.outputs.need_build == 'true'
+        run: npm ci --no-audit --no-fund || npm install --no-audit --no-fund
+
+      # 关键：修复已知致命坑 —— 3 处动态 require 会让 53 个模块漏编进 bundle。
+      # 不修的话玩家跑到对应功能会崩（如「调教结束报 Cannot find module」）。
+      - name: 修复动态 require
+        if: steps.detect.outputs.need_build == 'true'
+        run: node scripts/patch-dynamic-require.cjs
+
+      - name: 编译 bundle
+        if: steps.detect.outputs.need_build == 'true'
+        run: |
+          npx webpack --config webpack.config.js 2>&1 | tee build.log
+          # 验收：Critical dependency 必须为 0，否则说明还有动态 require
+          n=$(grep -c "Critical dependency" build.log || true)
+          echo "Critical dependency 警告数: $n"
+          if [ "$n" != "0" ]; then
+            echo "::error::发现 $n 个动态 require 警告，模块会漏编进 bundle，拒绝发布"
+            grep -A3 "Critical dependency" build.log || true
+            exit 1
+          fi
+        env:
+          NODE_OPTIONS: --max-old-space-size=8192
+          GAME_DIR: ${{ github.workspace }}/game
+          OUT_DIR: ${{ github.workspace }}/dist
+
+      - name: 校验产物
+        if: steps.detect.outputs.need_build == 'true'
+        run: |
+          ls -la dist/
+          # main.bundle.js 应在 20MB 以上（22~23MB）。低于 20MB 说明模块没打全
+          size=$(stat -c%s dist/main.bundle.js)
+          echo "main.bundle.js = $size 字节"
+          if [ "$size" -lt 20000000 ]; then
+            echo "::error::main.bundle.js 只有 $size 字节，疑似模块漏编（正常应 >20MB）"
+            exit 1
+          fi
+          python3 -c "
+          import json
+          d=json.load(open('dist/static.json'))
+          n=len(d.get('res',{}))
+          print('static.json res 条目:', n)
+          assert n > 100, f'res 条目只有 {n}，疑似没能解析 res 注册表'
+          "
+
+      - name: 生成加密分发包
+        if: steps.detect.outputs.need_build == 'true'
+        run: bash scripts/make-archives.sh
+        env:
+          VER: ${{ steps.detect.outputs.version }}
+          PASS: era
+          SKIP_RES: ${{ (steps.detect.outputs.need_res == 'true' || inputs.force_res == true) && 'false' || 'true' }}
+          RES_PATCH_FILES: ${{ hashFiles('res-changed.txt') != '' && 'res-changed.txt' || '' }}
+
+      - name: 发布 Release
+        if: steps.detect.outputs.need_build == 'true'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ steps.detect.outputs.version }}
+          name: Maou Redux ${{ steps.detect.outputs.version }} 安卓包
+          body: |
+            ## 说明
+
+            密码：**era**
+
+            自动从上游 [era-maou-hotfix](https://github.com/Lizabove/era-maou-hotfix)
+            拉取并编译，**未修改原作者代码**（仅修复一个已知的打包兼容问题：
+            动态 require 导致模块漏编，详见仓库 README）。
+
+            ## 下载哪个
+
+            | 文件 | 用途 |
+            |---|---|
+            | `maou-game-*.zip` | **必下**，游戏本体（bundle） |
+            | `maou-res-full-*.zip` | 仅首次安装 / 资源损坏时下 |
+            | `maou-res-patch-*.zip` | res 有小更新时下（几 MB） |
+
+            首次安装：`game` + `res-full`。
+            日常更新：只下 `game`（res 未变时不含 res 包）。
+          files: release/*.zip
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      # 全量 res 包 182MB，只保留最近 2 个版本，其余自动删（防仓库容量膨胀）
+      - name: 清理旧的 res 全量包
+        if: steps.detect.outputs.need_build == 'true' && steps.detect.outputs.need_res == 'true'
+        run: bash scripts/prune-old-assets.sh
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          KEEP: '2'
+
+      - uses: actions/upload-artifact@v4
+        if: steps.detect.outputs.need_build == 'true' && always()
+        with:
+          name: build-log-${{ steps.detect.outputs.version }}
+          path: build.log
+          if-no-files-found: ignore
