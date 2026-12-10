@@ -104,12 +104,15 @@ jobs:
             echo "::error::main.bundle.js 只有 $size 字节，疑似模块漏编（正常应 >20MB）"
             exit 1
           fi
+          # res 条目数 = 上游三张注册表（img/background/sound）的有效行数，
+          # 1.3.2 实测是 67 条（84 行含表头与空行）。
+          # 下限取 40：明显偏低就说明注册表没拉到或解析失败。
           python3 -c "
           import json
           d=json.load(open('dist/static.json'))
           n=len(d.get('res',{}))
           print('static.json res 条目:', n)
-          assert n > 100, f'res 条目只有 {n}，疑似没能解析 res 注册表'
+          assert n >= 40, f'res 条目只有 {n}，疑似没能解析 res 注册表'
           "
 
       - name: 生成加密分发包
