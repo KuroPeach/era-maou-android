@@ -27,11 +27,21 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          # 默认 persist-credentials=true，push 回 res-state.json 需要它
+          # fetch-depth 保持默认 1 即可（只需要 main 最新提交）
+          token: ${{ secrets.GITHUB_TOKEN }}
 
       - uses: actions/setup-node@v4
         with:
           node-version: 22
           cache: npm
+
+      # ★ res-state.json 现在直接提交进仓库（几 KB），
+      # checkout 时已经在位，无需额外恢复。
+      # 之前它被 .gitignore 忽略、CI 里又没有恢复逻辑，导致每次运行都是空快照：
+      # prevVer 空 → 判定成新版本；prev res 空 → 判定 res 全变
+      # → 每次构建都重出 182MB 的 res 全量包。已修复。
 
       # sparse checkout：只拉 gere/ + yml/ + res 的 CSV 注册表
       # （res 那 182MB 图片音频编译用不到，索引是从 3.7KB 的 csv 解析出来的）
@@ -160,6 +170,20 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           KEEP: '2'
+
+      # ★ 把本次的 res 状态快照提交回仓库，供下次运行比对
+      - name: 保存构建状态快照
+        if: steps.detect.outputs.need_build == 'true'
+        run: |
+          if [ -f res-state.json ] && ! git diff --quiet res-state.json 2>/dev/null; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add -f res-state.json
+            git commit -m "chore: 更新 res 状态快照 (${VER})" || true
+            git push || true
+          fi
+        env:
+          VER: ${{ steps.detect.outputs.version }}
 
       - uses: actions/upload-artifact@v4
         if: steps.detect.outputs.need_build == 'true' && always()
