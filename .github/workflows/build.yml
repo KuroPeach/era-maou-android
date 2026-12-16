@@ -134,6 +134,13 @@ jobs:
           assert n >= 40, f'res 条目只有 {n}，疑似没能解析 res 注册表'
           "
 
+      - name: 生成原作者改动说明
+        if: steps.detect.outputs.need_build == 'true'
+        run: node scripts/render-changelog.cjs
+        env:
+          PREV_VERSION: ${{ steps.detect.outputs.prev_version }}
+          VER: ${{ steps.detect.outputs.version }}
+
       - name: 生成加密分发包
         if: steps.detect.outputs.need_build == 'true'
         run: bash scripts/make-archives.sh
@@ -149,25 +156,9 @@ jobs:
         with:
           tag_name: v${{ steps.detect.outputs.version }}
           name: Maou Redux ${{ steps.detect.outputs.version }} 安卓包
-          body: |
-            ## 说明
-
-            密码：**era**
-
-            自动从上游 [era-maou-hotfix](https://github.com/Lizabove/era-maou-hotfix)
-            拉取并编译，**未修改原作者代码**（仅修复一个已知的打包兼容问题：
-            动态 require 导致模块漏编，详见仓库 README）。
-
-            ## 下载哪个
-
-            | 文件 | 用途 |
-            |---|---|
-            | `maou-game-*.zip` | **必下**，游戏本体（bundle） |
-            | `maou-res-full-*.zip` | 仅首次安装 / 资源损坏时下 |
-            | `maou-res-patch-*.zip` | res 有小更新时下（几 MB） |
-
-            首次安装：`game` + `res-full`。
-            日常更新：只下 `game`（res 未变时不含 res 包）。
+          # 改由 render-changelog.cjs 用 templates/release-body.md 拼出，包含
+          # 「上次构建 → 本次」之间原作者的全部版本改动说明。
+          body_path: release-body.md
           files: release/*.zip
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

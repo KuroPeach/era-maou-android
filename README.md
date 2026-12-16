@@ -39,6 +39,13 @@
 `res/` 那 182MB 是分开的：实测上游的 res **只增不改**，所以平时不动它，
 只有真的变了才重出。全量包只保留最近 2 个版本，防仓库膨胀。
 
+### 发布说明带「原作者改动」
+
+每次发布会在 Release 说明里列出**两次发布之间原作者的全部改动**，
+数据取自上游 `update-manifest.json` 的 `changelogHistory`（作者自己维护的公告），
+按版本号区间筛选后渲染（`scripts/render-changelog.cjs`，模板在 `templates/release-body.md`）。
+一次跨越多个上游版本时会全部列出，并注明「从 X 至今共 N 个上游版本」。
+
 ## 唯一的技术改动
 
 **动态 `require` 导致模块漏编进 bundle。**

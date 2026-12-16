@@ -64,3 +64,6 @@ set('need_build', needBuild);
 set('need_res', needRes);
 set('version', manifest.versionName || remoteVer);
 set('changed_count', changed.length);
+// 上次构建的版本号（数字），供 render-changelog.cjs 取「两次发布之间」的上游公告。
+set('prev_version', prevVer || '');
+
